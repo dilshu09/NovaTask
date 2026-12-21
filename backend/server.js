@@ -8,11 +8,20 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import cookieParser from 'cookie-parser';
-import mongoose from 'mongoose';
+import { signingKeys } from './config/secrets.js';
 import connectDB from './config/db.js';
-import * as mockStore from './utils/mockStore.js';
 import { errorHandler, ErrorResponse } from './middleware/errorMiddleware.js';
 import { apiLimiter } from './middleware/rateLimiter.js';
+import { requireAuthUnlessPublic } from './config/publicRoutes.js';
+import { validateEmailConfiguration } from './utils/email.js';
+import { getOtpHmacKey } from './controllers/authController.js';
+
+if (process.env.NODE_ENV !== 'test') {
+  if (process.env.NODE_ENV === 'production' || process.env.VERCEL) {
+    validateEmailConfiguration();
+  }
+  getOtpHmacKey();
+}
 
 // Route files
 import authRoutes from './routes/authRoutes.js';
@@ -20,13 +29,8 @@ import taskRoutes from './routes/taskRoutes.js';
 import userRoutes from './routes/userRoutes.js';
 import voiceRoutes from './routes/voiceRoutes.js';
 
-// Models & Utils for Mock OAuth
-import User from './models/User.js';
-import UserSettings from './models/UserSettings.js';
-import ActivityLog from './models/ActivityLog.js';
-import { generateAccessToken, generateRefreshToken } from './utils/jwt.js';
-
-// Connect to database
+// Fail before connecting to MongoDB, starting a listener or exporting the Vercel app.
+signingKeys();
 await connectDB();
 
 import passport from './config/passport.js';
@@ -73,106 +77,16 @@ if (process.env.NODE_ENV !== 'production') {
   app.use(morgan('dev'));
 }
 
-// Apply rate limiter to general api routes
+// Apply rate limiter and default-deny auth guard to general api routes
 app.use('/api/', apiLimiter);
+app.use('/api', requireAuthUnlessPublic);
 
 // Mount routers
 app.use('/api/auth', authRoutes);
 app.use('/api/tasks', taskRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/voice', voiceRoutes);
-
-// Support both /api/* and root-level aliases for production deployments
-app.use('/auth', authRoutes);
-app.use('/tasks', taskRoutes);
-app.use('/users', userRoutes);
-app.use('/voice', voiceRoutes);
-
-// Add a mock social login callback endpoint for testing
-app.post('/api/auth/oauth-mock', async (req, res, next) => {
-  try {
-    if (process.env.NODE_ENV === 'production' && process.env.ALLOW_MOCK_AUTH !== 'true') {
-      return next(new ErrorResponse('Mock OAuth is disabled in production environments', 403));
-    }
-
-    const { provider, email, name, id } = req.body;
-    if (!email || !name) {
-      return next(new ErrorResponse('OAuth email and name are required', 400));
-    }
-
-
-
-    const isDbConnected = mongoose.connection.readyState === 1;
-    let user;
-
-    if (isDbConnected) {
-      user = await User.findOne({ email: email.toLowerCase() });
-    } else {
-      user = await mockStore.findUserByEmail(email);
-    }
-
-    if (!user) {
-      // Create user
-      const providerField = 'googleId';
-      
-      if (isDbConnected) {
-        user = await User.create({
-          name,
-          email: email.toLowerCase(),
-          isVerified: true,
-          [providerField]: id || `mock_oauth_id_${Date.now()}`,
-        });
-        await UserSettings.create({ user: user._id });
-      } else {
-        user = await mockStore.createUser({
-          name,
-          email,
-          isVerified: true,
-          [providerField]: id || `mock_oauth_id_${Date.now()}`,
-        });
-        await mockStore.getSettings(user._id);
-      }
-    }
-
-    const accessToken = generateAccessToken(user);
-    const refreshToken = generateRefreshToken(user);
-
-    user.refreshTokens.push(refreshToken);
-    
-    if (isDbConnected) {
-      await user.save();
-      await ActivityLog.create({
-        user: user._id,
-        action: 'user_login',
-        details: `User logged in via mock OAuth: ${provider}`,
-      });
-    } else {
-      await mockStore.saveUser(user);
-      await mockStore.createActivity(user._id, 'user_login', `User logged in via mock OAuth: ${provider}`);
-    }
-
-    res.cookie('refreshToken', refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-    });
-
-    res.status(200).json({
-      success: true,
-      accessToken,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        avatar: user.avatar,
-        isVerified: user.isVerified,
-      },
-    });
-  } catch (error) {
-    next(error);
-  }
-});
+// ISP-03 3.2: routes are mounted only under /api so every route passes the same middleware and limiter
 
 // Root API Status Check
 app.get('/', (req, res) => {

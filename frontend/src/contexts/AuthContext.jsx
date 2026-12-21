@@ -3,6 +3,7 @@ import api from '../services/api';
 import toast from 'react-hot-toast';
 
 import { useTheme } from './ThemeContext';
+import { consumeOAuthCookieToken } from '../utils/authSession';
 
 const AuthContext = createContext(undefined);
 
@@ -24,22 +25,10 @@ export const AuthProvider = ({ children }) => {
   // Check if user session is active on startup
   useEffect(() => {
     const checkSession = async () => {
-      // Check query params or client-readable cookie for Google OAuth redirect token first
-      const params = new URLSearchParams(window.location.search);
-      let urlToken = params.get('token');
-
-      // Check client-readable cookie first
-      const match = document.cookie.match(/(^|;)\s*oauthToken\s*=\s*([^;]+)/);
-      if (match) {
-        urlToken = match[2];
-        // Delete/expire the cookie immediately by setting its max-age to 0
-        document.cookie = 'oauthToken=; Path=/; Max-Age=0; SameSite=Lax';
-      }
-
-      if (urlToken) {
-        localStorage.setItem('accessToken', urlToken);
-        // Clean URL parameter
-        window.history.replaceState({}, document.title, window.location.pathname);
+      // Only accept the short-lived OAuth redirect cookie; never read ?token= from the URL
+      const oauthToken = consumeOAuthCookieToken();
+      if (oauthToken) {
+        localStorage.setItem('accessToken', oauthToken);
       }
 
       const token = localStorage.getItem('accessToken');
@@ -86,30 +75,6 @@ export const AuthProvider = ({ children }) => {
       const errorMsg = error.response?.data?.error || 'Login failed';
       toast.error(errorMsg);
       return { success: false, error: errorMsg };
-    }
-  };
-
-  const loginOAuthMock = async (provider, email, name) => {
-    try {
-      const res = await api.post('/auth/oauth-mock', {
-        provider,
-        email,
-        name,
-        id: `mock_${provider}_${Date.now()}`
-      });
-      const { accessToken, user: loggedUser } = res.data;
-      localStorage.setItem('accessToken', accessToken);
-      setUser(loggedUser);
-
-      // Fetch settings
-      const userRes = await api.get('/auth/me');
-      setSettings(userRes.data.settings);
-
-      toast.success(`Logged in with ${provider.charAt(0).toUpperCase() + provider.slice(1)}`);
-      return { success: true };
-    } catch (error) {
-      toast.error('Social auth simulation failed.');
-      return { success: false };
     }
   };
 
@@ -239,7 +204,6 @@ export const AuthProvider = ({ children }) => {
         loading,
         isAuthenticated: !!user,
         login,
-        loginOAuthMock,
         register,
         verifyOtp,
         logout,
