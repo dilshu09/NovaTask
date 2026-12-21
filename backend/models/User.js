@@ -11,8 +11,9 @@ const UserSchema = new mongoose.Schema(
       type: String,
       required: [true, 'Please add an email'],
       unique: true,
+      maxlength: [254, 'Email cannot exceed 254 characters'],
       match: [
-        /^\w+([\.-]?\w+)*@\w+([\.-]?\w+)*(\.\w{2,3})+$/,
+        /^[a-zA-Z0-9_%+-]+(?:\.[a-zA-Z0-9_%+-]+)*@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/,
         'Please add a valid email',
       ],
       lowercase: true,
@@ -31,8 +32,32 @@ const UserSchema = new mongoose.Schema(
       default: false,
     },
     otp: {
-      code: String,
-      expiresAt: Date,
+  verifier: {
+    type: String,
+    select: false,
+  },
+  expiresAt: {
+    type: Date,
+    select: false,
+  },
+},
+    otpAttempts: {
+      type: Number,
+      default: 0,
+      select: false,
+    },
+    otpLockedUntil: {
+      type: Date,
+      select: false,
+    },
+    otpLastSentAt: {
+      type: Date,
+      select: false,
+    },
+    otpResendTimestamps: {
+      type: [Date],
+      default: [],
+      select: false,
     },
     refreshTokens: [String], // Array for multiple devices
   },
